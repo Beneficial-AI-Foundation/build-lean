@@ -17,7 +17,8 @@ die() { echo "verilib-build: $*" >&2; exit 1; }
 [ $# -eq 3 ] || die "usage: verilib-build.sh <source-dir> <target> <out-dir>"
 SRC="$(cd "$1" && pwd)"
 TARGET="$2"
-OUT="$3"
+mkdir -p "$3"
+OUT="$(cd "$3" && pwd)"   # absolute: the build below runs in $BUILD_DIR
 
 [[ "$TARGET" =~ ^[A-Za-z0-9_.-]{1,100}$ ]] || die "invalid target name: $TARGET"
 [ -f "$SRC/lean-toolchain" ] || die "lean-toolchain is missing"

@@ -89,7 +89,12 @@ jobs:
             echo '| job | sha256 | size | toolchain | image | mathlib cache |'
             echo '|---|---|---|---|---|---|'
             for f in builds/*/*.json; do
-              python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(f"| {sys.argv[2]} | `{d[\"sha256\"]}` | {d[\"size\"]} | {d[\"toolchain\"]} | {d[\"runner_image_version\"]} | {d[\"mathlib_cache\"]} |")' "$f" "$(basename "$(dirname "$f")")"
+              python3 - "$f" "$(basename "$(dirname "$f")")" <<'PY'
+          import json, sys
+          d = json.load(open(sys.argv[1]))
+          cols = [sys.argv[2], "`" + d["sha256"] + "`", d["size"], d["toolchain"], d["runner_image_version"], d["mathlib_cache"]]
+          print("| " + " | ".join(str(c) for c in cols) + " |")
+          PY
             done
           } >> "$GITHUB_STEP_SUMMARY"
           n=$(cat builds/*/*.json | python3 -c 'import sys,json,re; print(len(set(re.findall(r"\"sha256\": \"([0-9a-f]{64})\"", sys.stdin.read()))))')
