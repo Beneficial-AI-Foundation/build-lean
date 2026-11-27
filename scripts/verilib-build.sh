@@ -9,7 +9,7 @@
 # Writes <out-dir>/<target> (the executable) and <out-dir>/<target>.json (metadata).
 set -euo pipefail
 
-SCRIPT_VERSION="0.1.0"
+SCRIPT_VERSION="0.2.0"
 BUILD_DIR="/tmp/verilib-build"
 
 die() { echo "verilib-build: $*" >&2; exit 1; }
@@ -65,9 +65,18 @@ if ! command -v elan >/dev/null 2>&1; then
 fi
 
 # Build at a fixed path so paths embedded in the executable match across machines.
+# The build dir is a tmpfs when possible: its readdir order follows creation order,
+# while ext4 orders entries by a per-filesystem hash seed. Lakefiles that link the
+# files of a readDir in listing order (e.g. UnicodeBasic's C library) otherwise link
+# in a machine-dependent order and produce different binaries.
 rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR"
-tar -C "$SRC" --exclude=./.lake -cf - . | tar -C "$BUILD_DIR" -xf -
+BUILD_FS=disk
+if sudo -n true 2>/dev/null; then
+  sudo mount -t tmpfs -o size=12g,mode=0777 tmpfs "$BUILD_DIR"
+  BUILD_FS=tmpfs
+fi
+tar -C "$SRC" --sort=name --exclude=./.lake -cf - . | tar -C "$BUILD_DIR" -xf -
 cd "$BUILD_DIR"
 
 TOOLCHAIN="$(tr -d '[:space:]' < lean-toolchain)"
@@ -105,6 +114,7 @@ json.dump({
   "runner_os": "${ImageOS:-unknown}",
   "script_version": "$SCRIPT_VERSION",
   "mathlib_cache": $([ "$MATHLIB_CACHE" = true ] && echo True || echo False),
+  "build_fs": "$BUILD_FS",
   "source_date_epoch": int("$SOURCE_DATE_EPOCH"),
 }, open(sys.argv[1], "w"), indent=2)
 PY
