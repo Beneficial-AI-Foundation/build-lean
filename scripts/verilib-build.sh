@@ -73,7 +73,7 @@ rm -rf "$BUILD_DIR"
 mkdir -p "$BUILD_DIR"
 BUILD_FS=disk
 if sudo -n true 2>/dev/null; then
-  sudo mount -t tmpfs -o size=12g,mode=0777 tmpfs "$BUILD_DIR"
+  sudo mount -t tmpfs -o "size=12g,uid=$(id -u),gid=$(id -g),mode=0755" tmpfs "$BUILD_DIR"
   BUILD_FS=tmpfs
 fi
 tar -C "$SRC" --sort=name --exclude=./.lake -cf - . | tar -C "$BUILD_DIR" -xf -
