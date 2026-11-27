@@ -1,0 +1,103 @@
+# ENG-1017 feasibility (F1): build the same commit in two separate jobs and compare hashes.
+# Dispatch it twice per project to get 4 builds (2 jobs x 2 runs).
+name: feasibility
+
+on:
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: "owner/name of a public Lean repo"
+        required: true
+      commit:
+        description: "full 40-character commit SHA"
+        required: true
+      target:
+        description: "lean_exe target name"
+        required: true
+      timeout:
+        description: "job timeout in minutes"
+        required: false
+        default: "120"
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [a, b]
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ fromJSON(inputs.timeout) }}
+    permissions: {}
+    env:
+      IN_REPOSITORY: ${{ inputs.repository }}
+      IN_COMMIT: ${{ inputs.commit }}
+      IN_TARGET: ${{ inputs.target }}
+    steps:
+      - name: Validate inputs
+        run: |
+          [[ "$IN_REPOSITORY" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || { echo "bad repository"; exit 1; }
+          [[ "$IN_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "bad commit"; exit 1; }
+          [[ "$IN_TARGET" =~ ^[A-Za-z0-9_.-]{1,100}$ ]] || { echo "bad target"; exit 1; }
+
+      - name: Check out build-lean (the script)
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          path: build-lean
+          persist-credentials: false
+
+      - name: Check out the project at the commit
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: ${{ inputs.repository }}
+          ref: ${{ inputs.commit }}
+          path: src
+          persist-credentials: false
+
+      - name: Confirm HEAD
+        run: test "$(git -C src rev-parse HEAD)" = "$IN_COMMIT"
+
+      - name: Build
+        run: bash build-lean/scripts/verilib-build.sh src "$IN_TARGET" out
+
+      - name: Upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: build-${{ matrix.job }}
+          path: out/
+          retention-days: 7
+
+  compare:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: builds
+      - name: Compare
+        env:
+          IN_REPOSITORY: ${{ inputs.repository }}
+          IN_COMMIT: ${{ inputs.commit }}
+          IN_TARGET: ${{ inputs.target }}
+        run: |
+          {
+            echo "## Feasibility: $IN_REPOSITORY @ $IN_COMMIT ($IN_TARGET)"
+            echo
+            echo '| job | sha256 | size | toolchain | image | mathlib cache |'
+            echo '|---|---|---|---|---|---|'
+            for f in builds/*/*.json; do
+              python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); print(f"| {sys.argv[2]} | `{d[\"sha256\"]}` | {d[\"size\"]} | {d[\"toolchain\"]} | {d[\"runner_image_version\"]} | {d[\"mathlib_cache\"]} |")' "$f" "$(basename "$(dirname "$f")")"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+          n=$(cat builds/*/*.json | python3 -c 'import sys,json,re; print(len(set(re.findall(r"\"sha256\": \"([0-9a-f]{64})\"", sys.stdin.read()))))')
+          echo "distinct hashes: $n"
+          if [ "$n" != "1" ]; then
+            echo "MISMATCH" >> "$GITHUB_STEP_SUMMARY"
+            cmp -l "builds/build-a/$IN_TARGET" "builds/build-b/$IN_TARGET" | head -20 || true
+            diff builds/build-a/"$IN_TARGET".json builds/build-b/"$IN_TARGET".json || true
+            exit 1
+          fi
+          echo "MATCH" >> "$GITHUB_STEP_SUMMARY"
